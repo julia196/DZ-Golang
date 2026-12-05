@@ -90,7 +90,7 @@ func main() {
 			err := doInitAndSync(ctx, pool, client, repo, rdb)
 			if err == nil {
 				log.Println("background init and sync successful")
-				break // Успех! Выходим из цикла
+				break
 			}
 			log.Printf("background init failed: %v, retrying in 5s", err)
 			time.Sleep(5 * time.Second)
