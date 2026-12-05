@@ -1,6 +1,6 @@
 -- +goose Up
 CREATE TABLE IF NOT EXISTS movies (
-    id         INTEGER PRIMARY KEY, -- id со стенда
+    id         INTEGER PRIMARY KEY,
     title      TEXT NOT NULL,
     year       INTEGER NOT NULL,
     director   TEXT NOT NULL,
