@@ -137,9 +137,9 @@ func (u *movieUseCase) GetLastMovie(ctx context.Context) (domain.Movie, error) {
 }
 
 func (u *movieUseCase) Search(ctx context.Context, query string) ([]domain.Movie, error) {
-	if movies, ok := cache.GetCachedSearch(ctx, u.rdb, query); ok {
-		return movies, nil
-	}
+	// if movies, ok := cache.GetCachedSearch(ctx, u.rdb, query); ok {
+	// 	return movies, nil
+	// }
 
 	words := strings.FieldsFunc(strings.ToLower(query), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
@@ -161,7 +161,7 @@ func (u *movieUseCase) Search(ctx context.Context, query string) ([]domain.Movie
 		return nil, err
 	}
 
-	cache.SetCachedSearch(ctx, u.rdb, query, movies)
+	// cache.SetCachedSearch(ctx, u.rdb, query, movies)
 
 	return movies, nil
 }
