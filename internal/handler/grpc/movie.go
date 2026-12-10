@@ -49,10 +49,9 @@ func (s *MovieServer) LoadMovies(ctx context.Context, req *movie.LoadMoviesReque
 
 	for _, m := range result.Movies {
 		resp.Movies = append(resp.Movies, &movie.Movie{
-			Id:       int32(m.ID),
-			Title:    m.Title,
-			Year:     int32(m.Year),
-			Director: m.Director,
+			Num:   int32(m.ID),
+			Title: m.Title,
+			//Img:   m.Img,
 		})
 	}
 
@@ -88,9 +87,8 @@ func (s *MovieServer) GetLastMovie(
 	}
 
 	return &movie.Movie{
-		Id:       int32(m.ID),
-		Title:    m.Title,
-		Year:     int32(m.Year),
-		Director: m.Director,
+		Num:   int32(m.ID),
+		Title: m.Title,
+		//Img:   m.Img,
 	}, nil
 }

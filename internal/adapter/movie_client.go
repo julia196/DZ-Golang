@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"mygo/internal/domain"
 	"net/http"
 	"strings"
+
+	"mygo/internal/domain"
 )
 
 // MovieClient — HTTP-клиент к внешнему стенду с фильмами.
@@ -24,7 +25,9 @@ func NewMovieClient(baseURL string) *MovieClient {
 	}
 }
 
-// movieDTO — внешний JSON стенда
+// movieDTO — внешний JSON стенда.
+// Старые поля (description/actors/genres/img) оставлены для совместимости,
+// хотя текущий стенд их не возвращает.
 type movieDTO struct {
 	Num         int      `json:"id"`
 	Title       string   `json:"title"`
@@ -34,6 +37,13 @@ type movieDTO struct {
 	Actors      []string `json:"actors"`
 	Genres      []string `json:"genres"`
 	Img         string   `json:"img"`
+
+	// Новые поля ДЗ 8 — могут отсутствовать / быть NULL
+	Genre           *string  `json:"genre"`
+	DurationMinutes *int     `json:"duration_minutes"`
+	WikidataID      *string  `json:"wikidata_id"`
+	PosterImageURL  *string  `json:"poster_image_url"`
+	Ratings         *float64 `json:"ratings"`
 }
 
 // GetMovie запрашивает фильм по id и возвращает его в виде domain.Movie.
@@ -64,9 +74,17 @@ func (c *MovieClient) GetMovie(ctx context.Context, id int) (domain.Movie, error
 	}
 
 	return domain.Movie{
-		ID:       dto.Num,
-		Title:    dto.Title,
-		Year:     dto.Year,
-		Director: dto.Director,
+		ID:              dto.Num,
+		Title:           dto.Title,
+		Year:            dto.Year,
+		Director:        dto.Director,
+		Description:     dto.Description,
+		Actors:          dto.Actors,
+		Genres:          dto.Genres,
+		Genre:           dto.Genre,
+		DurationMinutes: dto.DurationMinutes,
+		WikidataID:      dto.WikidataID,
+		PosterImageURL:  dto.PosterImageURL,
+		Ratings:         dto.Ratings,
 	}, nil
 }
