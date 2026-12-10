@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -20,59 +21,33 @@ import (
 	httpSwagger "github.com/swaggo/http-swagger"
 
 	"mygo/internal/adapter"
+	"mygo/internal/cache"
 	grpchandler "mygo/internal/handler/grpc"
 	httphandler "mygo/internal/handler/http"
+	"mygo/internal/index"
+	"mygo/internal/repository"
+	"mygo/internal/syncer"
 	"mygo/internal/usecase"
+	"mygo/migrations"
 	"mygo/movie"
 
 	_ "mygo/docs"
-	"mygo/internal/repository"
-	"mygo/internal/syncer"
-	"mygo/migrations"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/redis/go-redis/v9"
 )
 
-func initDB(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		return nil, fmt.Errorf("parse dsn: %w", err)
+func main() {
+	if err := run(context.Background()); err != nil {
+		log.Fatal(err)
 	}
-
-	cfg.MaxConns = 10
-	cfg.MaxConnIdleTime = 5 * time.Minute
-
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create pool: %w", err)
-	}
-
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := pool.Ping(pingCtx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("ping db: %w", err)
-	}
-
-	goose.SetBaseFS(migrations.FS)
-	if err := goose.SetDialect("postgres"); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("set dialect: %w", err)
-	}
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer sqlDB.Close()
-
-	if err := goose.Up(sqlDB, "."); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-
-	return pool, nil
 }
 
-func main() {
+// run — вся логика приложения, вынесенная из main() для тестируемости.
+// Возвращает ошибку вместо log.Fatal.
+func run(ctx context.Context) error {
 	baseURL := os.Getenv("MOVIE_BASE_URL")
 	if baseURL == "" {
 		baseURL = "https://homeworksite.site"
@@ -85,38 +60,67 @@ func main() {
 
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		log.Fatal("DATABASE_URL is required")
+		return errors.New("DATABASE_URL is required")
 	}
 
-	ctx := context.Background()
+	redisAddr := os.Getenv("REDIS_ADDR")
+	if redisAddr == "" {
+		redisAddr = "localhost:6379"
+	}
 
-	pool, err := initDB(ctx, dsn)
+	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		log.Fatalf("init db: %v", err)
+		return fmt.Errorf("parse dsn: %w", err)
+	}
+	cfg.MaxConns = 10
+	cfg.MaxConnIdleTime = 5 * time.Minute
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("failed to create pool: %w", err)
 	}
 	defer pool.Close()
 
-	log.Printf("db connected, max conns: %d", pool.Stat().MaxConns())
+	rdb, err := cache.NewRedisClient(ctx, redisAddr)
+	if err != nil {
+		return fmt.Errorf("init redis: %w", err)
+	}
+	defer rdb.Close()
 
 	client := adapter.NewMovieClient(baseURL)
 	repo := repository.NewMoviesRepository(pool)
+	uc := usecase.NewMovieUseCase(repo, rdb)
+	httpHandler := httphandler.NewMovieHandler(uc)
+	grpcServer := grpchandler.NewMovieServer(uc)
 
-	syncCtx, syncCancel := context.WithTimeout(ctx, 10*time.Minute)
-	if err := syncer.Run(syncCtx, client, repo); err != nil {
-		log.Printf("warning: sync failed: %v", err)
+	go func() {
+		for {
+			err := doInitAndSync(ctx, pool, client, repo, rdb)
+			if err == nil {
+				log.Println("background init and sync successful")
+				break
+			}
+			log.Printf("background init failed: %v, retrying in 5s", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}()
+
+	grpcAddr := os.Getenv("GRPC_ADDR")
+	if grpcAddr == "" {
+		grpcAddr = ":9090"
 	}
-	syncCancel()
-
-	uc := usecase.NewMovieUseCase(repo)            // usecase → MovieProvider (интерфейс)
-	httpHandler := httphandler.NewMovieHandler(uc) // handler/http → MovieUseCase (интерфейс)
-	grpcServer := grpchandler.NewMovieServer(uc)   // handler/grpc → MovieUseCase (интерфейс)
-
-	go startGRPCServer(grpcServer)
+	go startGRPCServer(grpcServer, grpcAddr)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/load-movies", httpHandler.LoadMovies)
 	mux.HandleFunc("/last-movie", httpHandler.LastMovie)
 	mux.HandleFunc("/swagger/", httpSwagger.WrapHandler)
+	mux.HandleFunc("/search", httpHandler.Search)
+	mux.HandleFunc("/results", httpHandler.SearchResults)
+	mux.HandleFunc("/", httpHandler.Index)
 
 	svr := &http.Server{
 		Addr:         httpAddr,
@@ -127,21 +131,72 @@ func main() {
 	}
 
 	log.Printf("HTTP server listening on %s", httpAddr)
-	if err := svr.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
+
+	errCh := make(chan error, 1)
+	go func() {
+		if err := svr.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return svr.Shutdown(shutdownCtx)
+	case err := <-errCh:
+		return err
 	}
 }
 
-// startGRPCServer поднимает gRPC-сервер на :9090.
-func startGRPCServer(srv movie.MovieServiceServer) {
-	lis, err := net.Listen("tcp", ":9090")
+func doInitAndSync(ctx context.Context, pool *pgxpool.Pool, client *adapter.MovieClient, repo repository.MoviesRepository, rdb *redis.Client) error {
+	pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := pool.Ping(pingCtx); err != nil {
+		return fmt.Errorf("ping db: %w", err)
+	}
+
+	goose.SetBaseFS(migrations.FS)
+	if err := goose.SetDialect("postgres"); err != nil {
+		return fmt.Errorf("set dialect: %w", err)
+	}
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer sqlDB.Close()
+	if err := goose.Up(sqlDB, "."); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+
+	syncCtx, syncCancel := context.WithTimeout(ctx, 10*time.Minute)
+	if err := syncer.Run(syncCtx, client, repo); err != nil {
+		syncCancel()
+		return fmt.Errorf("sync: %w", err)
+	}
+	syncCancel()
+
+	allMovies, err := repo.GetAll(ctx)
 	if err != nil {
-		log.Fatalf("failed to listen: %v", err)
+		return fmt.Errorf("get all movies for index: %w", err)
+	}
+	indexCtx, indexCancel := context.WithTimeout(ctx, 5*time.Minute)
+	if err := index.BuildIndex(indexCtx, rdb, allMovies); err != nil {
+		indexCancel()
+		return fmt.Errorf("build index: %w", err)
+	}
+	indexCancel()
+
+	return nil
+}
+
+func startGRPCServer(srv movie.MovieServiceServer, addr string) {
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Printf("failed to listen gRPC on %s: %v", addr, err)
+		return
 	}
 	s := grpc.NewServer()
 	movie.RegisterMovieServiceServer(s, srv)
-	log.Println("gRPC server listening on :9090")
+	log.Printf("gRPC server listening on %s", addr)
 	if err := s.Serve(lis); err != nil {
-		log.Fatalf("failed to serve: %v", err)
+		log.Printf("failed to serve gRPC: %v", err)
 	}
 }

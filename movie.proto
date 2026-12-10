@@ -27,8 +27,7 @@ message FailedID {
 message GetLastMovieRequest {}
 
 message Movie {
-  int32 id = 1;
+  int32 num = 1;
   string title = 2;
-  int32 year = 3;
-  string director = 4;
+  string img = 3;
 }

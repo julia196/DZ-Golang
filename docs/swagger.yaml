@@ -2,8 +2,18 @@ basePath: /
 definitions:
   domain.Movie:
     properties:
+      actors:
+        items:
+          type: string
+        type: array
+      description:
+        type: string
       director:
         type: string
+      genres:
+        items:
+          type: string
+        type: array
       id:
         type: integer
       title:
@@ -117,6 +127,39 @@ paths:
               type: string
             type: object
       summary: Загрузка фильмов
+      tags:
+      - movies
+  /search:
+    get:
+      description: Ищет фильмы по словам в названии и режиссере, используя Redis.
+      parameters:
+      - description: Поисковый запрос
+        in: query
+        name: q
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/domain.Movie'
+            type: array
+        "400":
+          description: Неверный запрос
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Внутренняя ошибка
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Поиск фильмов
       tags:
       - movies
 swagger: "2.0"

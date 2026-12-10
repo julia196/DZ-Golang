@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Поиск фильмов</title>
+</head>
+<body>
+    <h1>Поиск фильмов</h1>
+    <p>Каталог фильмов. Поиск идёт по словам из названия и имени режиссёра.</p>
+
+    <form method="GET" action="/results">
+        <label for="q">Название или режиссёр:</label>
+        <input type="text" id="q" name="q" value="{{.Query}}" placeholder="Например, Solaris или Tarkovsky" size="40">
+        <button type="submit">Искать</button>
+    </form>
+
+    <hr>
+    <p><small>API: <a href="/search?q=Solaris">/search?q=Solaris</a>,
+    <a href="/swagger/">Swagger UI</a></small></p>
+</body>
+</html>
