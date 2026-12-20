@@ -17,6 +17,9 @@ type MoviesRepository interface {
 	UpsertMany(ctx context.Context, ms []domain.Movie) error
 	GetRange(ctx context.Context, from, to int) ([]domain.Movie, error)
 	GetMax(ctx context.Context) (domain.Movie, error)
+	GetAll(ctx context.Context) ([]domain.Movie, error)
+	GetByIDs(ctx context.Context, ids []int) ([]domain.Movie, error)
+	Ping(ctx context.Context) error
 }
 
 type moviesRepo struct {
@@ -29,6 +32,9 @@ func NewMoviesRepository(pool *pgxpool.Pool) MoviesRepository {
 
 // Upsert вставляет фильм или обновляет, если id уже есть.
 func (r *moviesRepo) Upsert(ctx context.Context, m domain.Movie) error {
+	if r.pool == nil {
+		return fmt.Errorf("database is unavailable")
+	}
 	const q = `
 		INSERT INTO movies (id, title, year, director, updated_at)
 		VALUES ($1, $2, $3, $4, now())
@@ -46,6 +52,9 @@ func (r *moviesRepo) Upsert(ctx context.Context, m domain.Movie) error {
 
 // UpsertMany — пачками по 500, чтобы не отправлять гигантский batch.
 func (r *moviesRepo) UpsertMany(ctx context.Context, ms []domain.Movie) error {
+	if r.pool == nil {
+		return fmt.Errorf("database is unavailable")
+	}
 	const chunkSize = 500
 	for start := 0; start < len(ms); start += chunkSize {
 		end := start + chunkSize
@@ -62,6 +71,9 @@ func (r *moviesRepo) UpsertMany(ctx context.Context, ms []domain.Movie) error {
 func (r *moviesRepo) upsertChunk(ctx context.Context, ms []domain.Movie) error {
 	if len(ms) == 0 {
 		return nil
+	}
+	if r.pool == nil {
+		return fmt.Errorf("database is unavailable")
 	}
 	const q = `
 		INSERT INTO movies (id, title, year, director, updated_at)
@@ -88,6 +100,9 @@ func (r *moviesRepo) upsertChunk(ctx context.Context, ms []domain.Movie) error {
 
 // GetRange возвращает фильмы с id в [from; to], сортировка по id.
 func (r *moviesRepo) GetRange(ctx context.Context, from, to int) ([]domain.Movie, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("database is unavailable")
+	}
 	const q = `
 		SELECT id, title, year, director
 		FROM movies
@@ -116,6 +131,9 @@ func (r *moviesRepo) GetRange(ctx context.Context, from, to int) ([]domain.Movie
 
 // GetMax возвращает фильм с максимальным id.
 func (r *moviesRepo) GetMax(ctx context.Context) (domain.Movie, error) {
+	if r.pool == nil {
+		return domain.Movie{}, fmt.Errorf("database is unavailable")
+	}
 	const q = `
 		SELECT id, title, year, director
 		FROM movies
@@ -131,4 +149,58 @@ func (r *moviesRepo) GetMax(ctx context.Context) (domain.Movie, error) {
 		return domain.Movie{}, fmt.Errorf("query max: %w", err)
 	}
 	return m, nil
+}
+
+func (r *moviesRepo) GetAll(ctx context.Context) ([]domain.Movie, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("database is unavailable")
+	}
+	const q = `SELECT id, title, year, director FROM movies`
+	rows, err := r.pool.Query(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("query all: %w", err)
+	}
+	defer rows.Close()
+
+	var out []domain.Movie
+	for rows.Next() {
+		var m domain.Movie
+		if err := rows.Scan(&m.ID, &m.Title, &m.Year, &m.Director); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (r *moviesRepo) GetByIDs(ctx context.Context, ids []int) ([]domain.Movie, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("database is unavailable")
+	}
+	if len(ids) == 0 {
+		return []domain.Movie{}, nil
+	}
+	const q = `SELECT id, title, year, director FROM movies WHERE id = ANY($1)`
+	rows, err := r.pool.Query(ctx, q, ids)
+	if err != nil {
+		return nil, fmt.Errorf("query by ids: %w", err)
+	}
+	defer rows.Close()
+
+	var out []domain.Movie
+	for rows.Next() {
+		var m domain.Movie
+		if err := rows.Scan(&m.ID, &m.Title, &m.Year, &m.Director); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (r *moviesRepo) Ping(ctx context.Context) error {
+	if r.pool == nil {
+		return fmt.Errorf("database is unavailable")
+	}
+	return r.pool.Ping(ctx)
 }
