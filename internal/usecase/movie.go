@@ -20,6 +20,7 @@ type MovieProvider interface {
 	GetMovie(ctx context.Context, id int) (domain.Movie, error)
 }
 
+// MovieUseCase — бизнес-логика над локальной БД.
 type MovieUseCase interface {
 	LoadMovies(ctx context.Context, from, to int) (*LoadResult, error)
 	GetLastMovie(ctx context.Context) (domain.Movie, error)
@@ -39,7 +40,6 @@ type FailedID struct {
 	Reason string `json:"reason"`
 }
 
-// movieUseCase — приватная реализация MovieUseCase.
 type movieUseCase struct {
 	repo repository.MoviesRepository
 	rdb  *redis.Client
