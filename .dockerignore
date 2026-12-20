@@ -1,0 +1,10 @@
+.git
+.github
+*.md
+README.txt
+Dockerfile
+.dockerignore
+docker-compose.yml
+compose.yaml
+compose.yml
+k8s
